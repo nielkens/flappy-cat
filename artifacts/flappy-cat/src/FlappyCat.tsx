@@ -475,10 +475,6 @@ export default function FlappyCat() {
         ctx.save();
         ctx.translate(CAT_X, catYRef.current);
         ctx.rotate(angle);
-        // Clip to circle so black image corners are hidden
-        ctx.beginPath();
-        ctx.arc(0, 0, SPRITE_SIZE / 2, 0, Math.PI * 2);
-        ctx.clip();
         ctx.drawImage(
           catImageRef.current,
           -SPRITE_SIZE / 2,
