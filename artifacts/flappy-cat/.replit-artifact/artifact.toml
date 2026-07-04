@@ -1,0 +1,27 @@
+kind = "web"
+previewPath = "/"
+title = "Flappy Cat"
+version = "1.0.0"
+id = "artifacts/flappy-cat"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 20725
+
+[services.development]
+run = "pnpm --filter @workspace/flappy-cat run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/flappy-cat", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/flappy-cat/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "20725"
+BASE_PATH = "/"
