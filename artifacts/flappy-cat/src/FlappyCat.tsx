@@ -1,14 +1,16 @@
 import { useEffect, useRef, useCallback } from 'react';
 
 // ─── Game constants (all in units-per-second at 60fps baseline) ─────────────
-const FPS = 60;                       // target frame rate for unit conversion
-const GRAVITY = 0.45 * FPS;          // px/s²
-const FLAP_VELOCITY = -9 * FPS;      // px/s (instantaneous)
-const PIPE_SPEED = 2.6 * FPS;        // px/s
+const FPS = 60;                        // target frame rate for unit conversion
+const GRAVITY = 0.52 * FPS;           // px/s² — slightly stronger for snappier fall
+const FLAP_VELOCITY = -6.2 * FPS;     // px/s — reduced so cat doesn't rocket to top
+const PIPE_SPEED = 2.4 * FPS;         // px/s — slightly slower for smoother feel
 const PIPE_WIDTH = 62;
-const PIPE_GAP = 155;
-const PIPE_SPAWN_MS = (95 / FPS) * 1000; // ms between pipe pairs
+const PIPE_GAP = 195;                  // larger gap = more forgiving gameplay
+const PIPE_SPAWN_MS = (105 / FPS) * 1000; // slightly longer spacing between pairs
 const GROUND_HEIGHT = 60;
+// Sprite size: cat image is 1194×1194 source; displayed at 80px to feel right on mobile
+const SPRITE_SIZE = 80;
 
 // ─── Colors ──────────────────────────────────────────────────────────────────
 const CAT_BODY = '#F97316';      // orange-500
@@ -276,6 +278,7 @@ export default function FlappyCat() {
   const lastTimeRef = useRef<number | null>(null);
   const pipeTimerRef = useRef(0);
   const catImageRef = useRef<HTMLImageElement | null>(null);
+  const processedImageRef = useRef<HTMLCanvasElement | null>(null);
   const imageLoadedRef = useRef(false);
 
   const initClouds = (w: number) => {
@@ -290,7 +293,7 @@ export default function FlappyCat() {
   const resetGame = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    catYRef.current = canvas.height * 0.38;
+    catYRef.current = canvas.height * 0.5;   // start at vertical centre
     catVRef.current = 0;
     pipesRef.current = [];
     scoreRef.current = 0;
@@ -319,10 +322,70 @@ export default function FlappyCat() {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // ── Load cat sprite ────────────────────────────────────────────
+    // ── Load cat sprite & strip white / near-white background ─────
     const img = new Image();
-    img.src = import.meta.env.BASE_URL + 'flappycat.png';
-    img.onload = () => { imageLoadedRef.current = true; };
+    // Cache-bust so a stale flappycat.png from the previous upload isn't reused
+    img.src = import.meta.env.BASE_URL + 'flappycat.png?v=2';
+    img.onload = () => {
+      const proc = document.createElement('canvas');
+      const iW = img.naturalWidth, iH = img.naturalHeight;
+      proc.width = iW;
+      proc.height = iH;
+      const pCtx = proc.getContext('2d', { willReadFrequently: true })!;
+      pCtx.drawImage(img, 0, 0);
+      const id = pCtx.getImageData(0, 0, iW, iH);
+      const px = id.data;
+
+      // ── Flood-fill from all four edges ────────────────────────────
+      // This removes only background pixels (bright, low-saturation)
+      // that are connected to the image boundary — interior white pixels
+      // like the cat's wings are NOT reached and are preserved.
+      const visited = new Uint8Array(iW * iH);
+      const queue: number[] = [];
+
+      const isBackground = (pi: number): boolean => {
+        const r = px[pi], g = px[pi + 1], b = px[pi + 2], a = px[pi + 3];
+        if (a < 10) return true; // already transparent
+        const brightness = (r + g + b) / 3;
+        const sat = Math.max(r, g, b) === 0 ? 0 : (Math.max(r, g, b) - Math.min(r, g, b)) / Math.max(r, g, b);
+        return brightness > 195 && sat < 0.20;
+      };
+
+      const seed = (x: number, y: number) => {
+        const idx = y * iW + x;
+        if (visited[idx]) return;
+        if (isBackground(idx * 4)) { visited[idx] = 1; queue.push(idx); }
+      };
+
+      for (let x = 0; x < iW; x++) { seed(x, 0); seed(x, iH - 1); }
+      for (let y = 0; y < iH; y++) { seed(0, y); seed(iW - 1, y); }
+
+      let qi = 0;
+      while (qi < queue.length) {
+        const cur = queue[qi++];
+        const cy = Math.floor(cur / iW), cx = cur - cy * iW;
+        for (const [nx, ny] of [[cx+1,cy],[cx-1,cy],[cx,cy+1],[cx,cy-1]] as [number,number][]) {
+          if (nx < 0 || nx >= iW || ny < 0 || ny >= iH) continue;
+          const ni = ny * iW + nx;
+          if (!visited[ni] && isBackground(ni * 4)) { visited[ni] = 1; queue.push(ni); }
+        }
+      }
+
+      // Erase all flooded (background) pixels
+      for (let i = 0; i < iW * iH; i++) {
+        if (visited[i]) {
+          const pi = i * 4;
+          const brightness = (px[pi] + px[pi+1] + px[pi+2]) / 3;
+          // Soft fade so anti-aliased edges blend smoothly
+          const t = Math.min(1, Math.max(0, (brightness - 190) / 40));
+          px[pi + 3] = Math.round(px[pi + 3] * (1 - t));
+        }
+      }
+
+      pCtx.putImageData(id, 0, 0);
+      processedImageRef.current = proc;
+      imageLoadedRef.current = true;
+    };
     catImageRef.current = img;
 
     const resize = () => {
@@ -334,7 +397,7 @@ export default function FlappyCat() {
       canvas.style.width = maxW + 'px';
       canvas.style.height = maxH + 'px';
       if (stateRef.current === 'idle') {
-        catYRef.current = maxH * 0.38;
+        catYRef.current = maxH * 0.5;   // vertical centre on resize
       }
       initClouds(maxW);
     };
@@ -425,27 +488,32 @@ export default function FlappyCat() {
         });
         pipesRef.current = pipesRef.current.filter((p) => p.x > -PIPE_WIDTH - 10);
 
+        // ── Ceiling clamp — stop the cat, don't kill it ──────────────
+        if (catYRef.current - CAT_RADIUS < 10) {
+          catYRef.current = 10 + CAT_RADIUS;
+          catVRef.current = 0;
+        }
+
         // ── Collision detection ──────────────────────────────────────
         const died =
           catYRef.current + CAT_RADIUS > H - GROUND_HEIGHT ||
-          catYRef.current - CAT_RADIUS < 0 ||
           pipesRef.current.some((p) => {
-            const inX = CAT_X + CAT_RADIUS - 6 > p.x && CAT_X - CAT_RADIUS + 6 < p.x + PIPE_WIDTH;
-            const inTopPipe = catYRef.current - CAT_RADIUS + 6 < p.topHeight;
-            const inBotPipe = catYRef.current + CAT_RADIUS - 6 > p.topHeight + PIPE_GAP;
+            const inX = CAT_X + CAT_RADIUS - 8 > p.x && CAT_X - CAT_RADIUS + 8 < p.x + PIPE_WIDTH;
+            const inTopPipe = catYRef.current - CAT_RADIUS + 8 < p.topHeight;
+            const inBotPipe = catYRef.current + CAT_RADIUS - 8 > p.topHeight + PIPE_GAP;
             return inX && (inTopPipe || inBotPipe);
           });
 
         if (died) {
           stateRef.current = 'dead';
           flashRef.current = 10;
-          catVRef.current = -4 * FPS * 0.016; // small bounce on death (~-4px at 60fps)
+          catVRef.current = -2 * FPS * 0.016; // small upward bounce on death
         }
       }
 
-      // ── Idle bobbing ──────────────────────────────────────────────
+      // ── Idle bobbing (centred vertically) ────────────────────────
       if (stateRef.current === 'idle') {
-        catYRef.current = canvas.height * 0.38 + Math.sin(now / 350) * 5;
+        catYRef.current = canvas.height * 0.5 + Math.sin(now / 350) * 5;
         groundOffsetRef.current += 0.5 * dt * FPS;
       }
 
@@ -465,18 +533,24 @@ export default function FlappyCat() {
       drawGround(ctx, W, H, groundOffsetRef.current);
 
       // ── Cat sprite ────────────────────────────────────────────────
-      const maxAngle = Math.PI / 3;
+      // Velocity (px/s) → rotation angle, Flappy Bird style:
+      //   flap peak  ≈ -372 px/s → −16° (slight nose-up)
+      //   level      ≈    0 px/s →   0° (horizontal)
+      //   falling    ≈ +300 px/s → +25° (nose-down)
+      //   dead                   → +25° (locked nose-down)
       const angle = stateRef.current === 'dead'
-        ? maxAngle
-        : Math.max(-0.4, Math.min(maxAngle * 0.7, catVRef.current * 0.065));
+        ? 0.44
+        : Math.max(-0.28, Math.min(0.44, catVRef.current / 600));
 
-      const SPRITE_SIZE = 72; // display size in px (keeps collision box at radius ~20)
-      if (imageLoadedRef.current && catImageRef.current) {
+      if (imageLoadedRef.current && processedImageRef.current) {
         ctx.save();
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        // Translate to cat centre, rotate, then draw image centred on that point
         ctx.translate(CAT_X, catYRef.current);
         ctx.rotate(angle);
         ctx.drawImage(
-          catImageRef.current,
+          processedImageRef.current,
           -SPRITE_SIZE / 2,
           -SPRITE_SIZE / 2,
           SPRITE_SIZE,
@@ -484,7 +558,7 @@ export default function FlappyCat() {
         );
         ctx.restore();
       } else {
-        // Fallback to canvas-drawn cat while image loads
+        // Fallback while image loads
         drawCat(ctx, CAT_X, catYRef.current, angle);
       }
 
