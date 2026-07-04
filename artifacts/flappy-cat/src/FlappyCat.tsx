@@ -272,9 +272,11 @@ export default function FlappyCat() {
   const rafRef = useRef(0);
   const cloudsRef = useRef<Cloud[]>([]);
   const groundOffsetRef = useRef(0);
-  const flashRef = useRef(0); // flash frames on death
+  const flashRef = useRef(0);
   const lastTimeRef = useRef<number | null>(null);
-  const pipeTimerRef = useRef(0); // ms since last pipe spawn
+  const pipeTimerRef = useRef(0);
+  const catImageRef = useRef<HTMLImageElement | null>(null);
+  const imageLoadedRef = useRef(false);
 
   const initClouds = (w: number) => {
     cloudsRef.current = Array.from({ length: 5 }, (_, i) => ({
@@ -316,6 +318,12 @@ export default function FlappyCat() {
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+
+    // ── Load cat sprite ────────────────────────────────────────────
+    const img = new Image();
+    img.src = import.meta.env.BASE_URL + 'flappycat.png';
+    img.onload = () => { imageLoadedRef.current = true; };
+    catImageRef.current = img;
 
     const resize = () => {
       // Clamp to a nice mobile size
@@ -456,12 +464,33 @@ export default function FlappyCat() {
       // ── Ground ────────────────────────────────────────────────────
       drawGround(ctx, W, H, groundOffsetRef.current);
 
-      // ── Cat ───────────────────────────────────────────────────────
+      // ── Cat sprite ────────────────────────────────────────────────
       const maxAngle = Math.PI / 3;
       const angle = stateRef.current === 'dead'
         ? maxAngle
         : Math.max(-0.4, Math.min(maxAngle * 0.7, catVRef.current * 0.065));
-      drawCat(ctx, CAT_X, catYRef.current, angle);
+
+      const SPRITE_SIZE = 72; // display size in px (keeps collision box at radius ~20)
+      if (imageLoadedRef.current && catImageRef.current) {
+        ctx.save();
+        ctx.translate(CAT_X, catYRef.current);
+        ctx.rotate(angle);
+        // Clip to circle so black image corners are hidden
+        ctx.beginPath();
+        ctx.arc(0, 0, SPRITE_SIZE / 2, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.drawImage(
+          catImageRef.current,
+          -SPRITE_SIZE / 2,
+          -SPRITE_SIZE / 2,
+          SPRITE_SIZE,
+          SPRITE_SIZE
+        );
+        ctx.restore();
+      } else {
+        // Fallback to canvas-drawn cat while image loads
+        drawCat(ctx, CAT_X, catYRef.current, angle);
+      }
 
       // ── Score ─────────────────────────────────────────────────────
       if (stateRef.current === 'playing' || stateRef.current === 'dead') {
