@@ -1,13 +1,15 @@
 import { useEffect, useRef, useCallback } from 'react';
 
 // ─── Game constants (all in units-per-second at 60fps baseline) ─────────────
-const FPS = 60;                        // target frame rate for unit conversion
-const GRAVITY = 0.52 * FPS;           // px/s² — slightly stronger for snappier fall
-const FLAP_VELOCITY = -6.2 * FPS;     // px/s — reduced so cat doesn't rocket to top
-const PIPE_SPEED = 2.4 * FPS;         // px/s — slightly slower for smoother feel
+const FPS = 60;                          // target frame rate for unit conversion
+// Gravity: 18 px/frame² equivalent → snappy Flappy-Bird-style fall.
+// Peak height at flap ≈ 510²/(2×1080) ≈ 120px — clean arc, won't reach top.
+const GRAVITY = 18 * FPS;               // px/s²
+const FLAP_VELOCITY = -8.5 * FPS;       // px/s  (−510 px/s → 120px rise)
+const PIPE_SPEED = 4.5 * FPS;           // px/s — matches Flappy Bird proportional speed
 const PIPE_WIDTH = 62;
-const PIPE_GAP = 195;                  // larger gap = more forgiving gameplay
-const PIPE_SPAWN_MS = (105 / FPS) * 1000; // slightly longer spacing between pairs
+const PIPE_GAP = 195;                    // keep current spacing (feels good)
+const PIPE_SPAWN_MS = (105 / FPS) * 1000;
 const GROUND_HEIGHT = 60;
 // Sprite size: cat image is 1194×1194 source; displayed at 80px to feel right on mobile
 const SPRITE_SIZE = 80;
@@ -280,6 +282,7 @@ export default function FlappyCat() {
   const catImageRef = useRef<HTMLImageElement | null>(null);
   const processedImageRef = useRef<HTMLCanvasElement | null>(null);
   const imageLoadedRef = useRef(false);
+  const wingPhaseRef = useRef(0); // radians — drives wing-flap animation
 
   const initClouds = (w: number) => {
     cloudsRef.current = Array.from({ length: 5 }, (_, i) => ({
@@ -459,9 +462,19 @@ export default function FlappyCat() {
         }
       });
 
+      // ── Wing animation phase ──────────────────────────────────────
+      // 3 Hz during play (brisk flap), 1.2 Hz in idle (gentle float)
+      if (stateRef.current === 'playing') {
+        wingPhaseRef.current += 3 * Math.PI * 2 * dt;
+      } else if (stateRef.current === 'idle') {
+        wingPhaseRef.current += 1.2 * Math.PI * 2 * dt;
+      }
+
       // ── Physics ───────────────────────────────────────────────────
       if (stateRef.current === 'playing') {
         catVRef.current += GRAVITY * dt;
+        // Terminal-velocity cap so fast falls don't feel unfair
+        catVRef.current = Math.min(catVRef.current, 900);
         catYRef.current += catVRef.current * dt;
         groundOffsetRef.current += PIPE_SPEED * dt;
 
@@ -546,9 +559,44 @@ export default function FlappyCat() {
         ctx.save();
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
-        // Translate to cat centre, rotate, then draw image centred on that point
+        // All drawing below happens in the cat's local frame
+        // (translated to cat centre, rotated by tilt angle).
         ctx.translate(CAT_X, catYRef.current);
         ctx.rotate(angle);
+
+        // ── Animated wings (drawn BEHIND the sprite body) ──────────
+        // Two small triangular feather clusters at the cat's left/back.
+        // They pivot around their attachment points with a sine wave
+        // so only the wings move — the body stays perfectly still.
+        const wFlap = Math.sin(wingPhaseRef.current); // −1 … +1
+
+        // Upper wing
+        ctx.save();
+        ctx.translate(-13, -5);
+        ctx.rotate(-0.25 + wFlap * 0.42); // sweep ±24° around attachment
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.93)';
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(-15, -13);
+        ctx.lineTo(-9, 1);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Lower wing
+        ctx.save();
+        ctx.translate(-11, 6);
+        ctx.rotate(0.25 - wFlap * 0.35); // counter-sweep for natural look
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(-13, 11);
+        ctx.lineTo(-7, 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // ── Cat sprite ─────────────────────────────────────────────
         ctx.drawImage(
           processedImageRef.current,
           -SPRITE_SIZE / 2,
@@ -556,6 +604,7 @@ export default function FlappyCat() {
           SPRITE_SIZE,
           SPRITE_SIZE
         );
+
         ctx.restore();
       } else {
         // Fallback while image loads
