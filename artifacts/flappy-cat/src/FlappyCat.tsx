@@ -394,10 +394,61 @@ export default function FlappyCat() {
       pCtx.putImageData(id, 0, 0);
       processedImageRef.current = proc; // kept as fallback
 
-      // ── Split into wing layer + body layer ────────────────────────
-      // After bg removal the only bright+unsaturated pixels left are the
-      // angel wings (left side of the image).  The tiny eye-whites live
-      // in the right half and are excluded by the x < iW * 0.52 guard.
+      // ── Split into wing layer + body layer (connected-component) ──
+      //
+      // Pure position/brightness heuristics fail when the eye mask sits in
+      // the same column band as the wings.  Instead we use a BFS seeded from
+      // the unambiguous bright-white feather pixels and expand only into
+      // adjacent non-orange pixels.  The mask is enclosed by orange face fur,
+      // so the BFS can never reach it from the wing seeds.
+      //
+      // "Orange" guard: red is dominant and saturation is high.
+      const isOrangePx = (ri: number, gi: number, bi: number) =>
+        ri > 160 && ri > gi * 1.25 && ri > bi * 1.5;
+
+      // Step A — seed: bright, desaturated pixels are definitely feathers.
+      const nPx = iW * iH;
+      const wingMask = new Uint8Array(nPx); // 0=undecided/body, 1=wing
+      const bfsQueue = new Int32Array(nPx);
+      let bfsHead = 0, bfsTail = 0;
+
+      for (let i = 0; i < nPx; i++) {
+        const pi = i * 4;
+        if (px[pi + 3] < 10) continue;
+        const r = px[pi], g = px[pi + 1], b = px[pi + 2];
+        const br = (r + g + b) / 3;
+        const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+        const sat = mx === 0 ? 0 : (mx - mn) / mx;
+        if (br > 185 && sat < 0.25) {          // white feather seed
+          wingMask[i] = 1;
+          bfsQueue[bfsTail++] = i;
+        }
+      }
+
+      // Step B — BFS: grow into adjacent non-transparent, non-orange pixels.
+      // This captures the black wing-base outline that rings the feathers
+      // without ever crossing the orange fur that surrounds the eye mask.
+      while (bfsHead < bfsTail) {
+        const i = bfsQueue[bfsHead++];
+        const iy = Math.floor(i / iW), ix = i - iy * iW;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            if (!dx && !dy) continue;
+            const nx = ix + dx, ny = iy + dy;
+            if (nx < 0 || nx >= iW || ny < 0 || ny >= iH) continue;
+            const ni = ny * iW + nx;
+            if (wingMask[ni]) continue;                  // already visited
+            const npi = ni * 4;
+            if (px[npi + 3] < 10) continue;             // transparent
+            const r = px[npi], g = px[npi + 1], b = px[npi + 2];
+            if (isOrangePx(r, g, b)) continue;          // body — hard stop
+            wingMask[ni] = 1;
+            bfsQueue[bfsTail++] = ni;
+          }
+        }
+      }
+
+      // Step C — build wing/body canvases and track wing x-span for pivot.
       const wCvs = document.createElement('canvas');
       wCvs.width = iW; wCvs.height = iH;
       const wCtx2 = wCvs.getContext('2d')!;
@@ -410,23 +461,14 @@ export default function FlappyCat() {
       const bId = bCtx2.createImageData(iW, iH);
       const bd = bId.data;
 
-      // Pass 1 — classify pixels into wing vs body; track wing x-span.
       let wingMinX = Infinity, wingMaxX = 0;
-
-      for (let i = 0; i < iW * iH; i++) {
+      for (let i = 0; i < nPx; i++) {
         const pi = i * 4;
-        if (px[pi + 3] < 10) continue; // transparent
+        if (px[pi + 3] < 10) continue;
         const r = px[pi], g = px[pi + 1], b = px[pi + 2], a = px[pi + 3];
-        const br = (r + g + b) / 3;
-        const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-        const sat = mx === 0 ? 0 : (mx - mn) / mx;
-        const iy = Math.floor(i / iW), ix = i - iy * iW;
-        // Wings: anything in the left 52 % that is either bright+white
-        // (feathers) OR dark/black (the wing-base outline that connects to
-        // the body). Orange body pixels (high saturation) are excluded.
-        // The body's own outlines are on the right half and are unaffected.
-        if (ix < iW * 0.52 && ((br > 195 && sat < 0.22) || br < 80)) {
+        if (wingMask[i]) {
           wd[pi] = r; wd[pi+1] = g; wd[pi+2] = b; wd[pi+3] = a;
+          const ix = i - Math.floor(i / iW) * iW;
           if (ix < wingMinX) wingMinX = ix;
           if (ix > wingMaxX) wingMaxX = ix;
         } else {
@@ -434,19 +476,18 @@ export default function FlappyCat() {
         }
       }
 
-      // Pass 2 — pivot = centroid of the rightmost 12 % of the wing x-span.
-      // Using span-relative threshold (minX + 0.88*(maxX-minX)) instead of
-      // maxX*0.88, which would be wrong whenever minX > 0.
+      // Step D — pivot = centroid of the rightmost 12 % of wing x-span
+      // (the attachment strip where wings meet the cat's back).
       const pivThresh = wingMinX + 0.88 * (wingMaxX - wingMinX);
       let pivXs = 0, pivYs = 0, pivN = 0;
-      for (let i = 0; i < iW * iH; i++) {
-        if (wd[i * 4 + 3] < 10) continue;
+      for (let i = 0; i < nPx; i++) {
+        if (!wingMask[i]) continue;
         const iy = Math.floor(i / iW), ix = i - iy * iW;
         if (ix >= pivThresh) { pivXs += ix; pivYs += iy; pivN++; }
       }
       wingPivotRef.current = pivN > 0
         ? { x: pivXs / pivN / iW, y: pivYs / pivN / iH }
-        : { x: 0.40, y: 0.50 }; // safe fallback
+        : { x: 0.40, y: 0.50 };
 
       wCtx2.putImageData(wId, 0, 0);
       bCtx2.putImageData(bId, 0, 0);
