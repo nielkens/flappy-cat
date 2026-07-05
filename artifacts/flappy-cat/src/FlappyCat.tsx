@@ -421,8 +421,11 @@ export default function FlappyCat() {
         const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
         const sat = mx === 0 ? 0 : (mx - mn) / mx;
         const iy = Math.floor(i / iW), ix = i - iy * iW;
-        // Wings: bright, low-saturation, in the left 52 % of the image
-        if (br > 195 && sat < 0.22 && ix < iW * 0.52) {
+        // Wings: anything in the left 52 % that is either bright+white
+        // (feathers) OR dark/black (the wing-base outline that connects to
+        // the body). Orange body pixels (high saturation) are excluded.
+        // The body's own outlines are on the right half and are unaffected.
+        if (ix < iW * 0.52 && ((br > 195 && sat < 0.22) || br < 80)) {
           wd[pi] = r; wd[pi+1] = g; wd[pi+2] = b; wd[pi+3] = a;
           if (ix < wingMinX) wingMinX = ix;
           if (ix > wingMaxX) wingMaxX = ix;
