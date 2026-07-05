@@ -106,75 +106,185 @@ function drawCat(ctx: CanvasRenderingContext2D, cx: number, cy: number, bodyAngl
 
 // ─── Pipe (redesigned) ────────────────────────────────────────────────────────
 function drawPipe(ctx: CanvasRenderingContext2D, x: number, topHeight: number, canvasH: number, groundH: number) {
-  const capW  = PIPE_WIDTH + 14;
-  const capH  = 22;
-  const capX  = x - (capW - PIPE_WIDTH) / 2;
-  const floor = canvasH - groundH;
+  const floor  = canvasH - groundH;
+  const capW   = PIPE_WIDTH + 16;
+  const capH   = 30;
+  const capX   = x - (capW - PIPE_WIDTH) / 2;
 
-  const bodyGrad = (lx: number) => {
-    const g = ctx.createLinearGradient(lx, 0, lx + PIPE_WIDTH, 0);
-    g.addColorStop(0,    '#80CB82');
-    g.addColorStop(0.15, '#4CAF50');
-    g.addColorStop(0.82, '#388E3C');
-    g.addColorStop(1,    '#2E7D32');
-    return g;
-  };
-  const capGrad = (lx: number) => {
-    const g = ctx.createLinearGradient(lx, 0, lx + capW, 0);
-    g.addColorStop(0,    '#A5D6A7');
-    g.addColorStop(0.15, '#66BB6A');
-    g.addColorStop(0.82, '#2E7D32');
-    g.addColorStop(1,    '#1B5E20');
-    return g;
-  };
+  // ── Stone palette ──────────────────────────────────────────────────────────
+  const S_MORTAR = 'rgba(0,0,0,0.22)';
+  const MOSS     = 'rgba(68,110,28,0.82)';
+  const VINE_STR = '#3D6B18';
+  const LEAF_STR = '#62A030';
+  const GRASS    = '#78CC48';
 
-  const drawSection = (sx: number, sy: number, sw: number, sh: number) => {
+  // ── Stone shaft (body) ─────────────────────────────────────────────────────
+  const drawShaft = (sx: number, sy: number, sw: number, sh: number) => {
     if (sh <= 0) return;
-    ctx.fillStyle = bodyGrad(sx);
-    rrect(ctx, sx, sy, sw, sh, 4);
-    ctx.fill();
-    // left highlight
-    ctx.fillStyle = 'rgba(255,255,255,0.18)';
-    ctx.fillRect(sx + 4, sy, 7, sh);
-    // right shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.15)';
-    ctx.fillRect(sx + sw - 10, sy, 10, sh);
-    // moss patches
-    ctx.fillStyle = 'rgba(20,70,20,0.35)';
-    for (let my = sy + 14; my < sy + sh - 12; my += 50) {
-      ctx.beginPath(); ctx.ellipse(sx + sw - 11, my, 8, 5, 0.5, 0, Math.PI*2); ctx.fill();
+
+    // Base stone gradient: lit left face → shadow right face
+    const hg = ctx.createLinearGradient(sx, 0, sx + sw, 0);
+    hg.addColorStop(0,    '#CEC0AE');
+    hg.addColorStop(0.12, '#A89880');
+    hg.addColorStop(0.80, '#887060');
+    hg.addColorStop(1,    '#6A5848');
+    ctx.fillStyle = hg;
+    ctx.fillRect(sx, sy, sw, sh);
+
+    // Horizontal block courses (ashlar masonry pattern)
+    const courseH = 28;
+    for (let by = sy; by < sy + sh; by += courseH) {
+      // Mortar joint
+      ctx.fillStyle = S_MORTAR;
+      ctx.fillRect(sx, by, sw, 2);
+      // Subtle top-of-block catch light
+      ctx.fillStyle = 'rgba(255,255,255,0.07)';
+      ctx.fillRect(sx, by + 2, sw, 5);
+      // Alternating vertical seam → ashlar look
+      const row   = Math.floor((by - sy) / courseH);
+      const seamX = sx + sw * (row % 2 === 0 ? 0.55 : 0.35);
+      ctx.fillStyle = 'rgba(0,0,0,0.14)';
+      ctx.fillRect(seamX, by + 2, 1.5, courseH - 2);
+      // Hairline crack on every 3rd block
+      if (row % 3 === 1) {
+        ctx.strokeStyle = 'rgba(0,0,0,0.18)';
+        ctx.lineWidth   = 1;
+        ctx.beginPath();
+        ctx.moveTo(sx + sw * 0.62, by + 8);
+        ctx.lineTo(sx + sw * 0.57, by + 15);
+        ctx.lineTo(sx + sw * 0.63, by + 22);
+        ctx.stroke();
+      }
     }
-    // vine on left edge
-    ctx.save();
-    ctx.strokeStyle = '#2E7D32'; ctx.lineWidth = 2; ctx.lineCap = 'round';
-    for (let vy = sy + 18; vy < sy + sh - 22; vy += 44) {
+
+    // Left edge highlight strip
+    const lg = ctx.createLinearGradient(sx, 0, sx + 7, 0);
+    lg.addColorStop(0, 'rgba(255,255,255,0.30)');
+    lg.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = lg;
+    ctx.fillRect(sx, sy, 7, sh);
+
+    // Right edge shadow strip
+    const rg = ctx.createLinearGradient(sx + sw - 8, 0, sx + sw, 0);
+    rg.addColorStop(0, 'rgba(0,0,0,0)');
+    rg.addColorStop(1, 'rgba(0,0,0,0.32)');
+    ctx.fillStyle = rg;
+    ctx.fillRect(sx + sw - 8, sy, 8, sh);
+
+    // Moss blobs at block corners
+    ctx.fillStyle = MOSS;
+    for (let my = sy + courseH * 0.5; my < sy + sh - 6; my += courseH) {
       ctx.beginPath();
-      ctx.moveTo(sx + 3, vy);
-      ctx.bezierCurveTo(sx - 8, vy + 10, sx - 5, vy + 18, sx + 3, vy + 22);
-      ctx.stroke();
-      ctx.fillStyle = '#66BB6A';
-      ctx.beginPath(); ctx.ellipse(sx - 5, vy + 11, 5, 3, -0.5, 0, Math.PI*2); ctx.fill();
+      ctx.ellipse(sx + sw - 7, my + 4, 7, 4, 0.4, 0, Math.PI * 2);
+      ctx.fill();
+      if (Math.floor((my - sy) / courseH) % 2 === 0) {
+        ctx.beginPath();
+        ctx.ellipse(sx + 8, my + 5, 6, 3, -0.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
-    ctx.restore();
   };
-  const drawCap = (cx2: number, cy2: number, cw2: number, ch2: number) => {
-    ctx.fillStyle = capGrad(cx2);
-    rrect(ctx, cx2, cy2, cw2, ch2, 9);
+
+  // ── Ornate stone cap ───────────────────────────────────────────────────────
+  const drawCap = (cx2: number, cy2: number, cw2: number, ch2: number, isTop: boolean) => {
+    // Cap body — slightly lighter, warmer tone than shaft
+    const hg = ctx.createLinearGradient(cx2, 0, cx2 + cw2, 0);
+    hg.addColorStop(0,    '#D4C6B2');
+    hg.addColorStop(0.10, '#BAA890');
+    hg.addColorStop(0.82, '#907A64');
+    hg.addColorStop(1,    '#6A5844');
+    ctx.fillStyle = hg;
+    rrect(ctx, cx2, cy2, cw2, ch2, 5);
     ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.16)';
-    ctx.fillRect(cx2 + 6, cy2 + 4, 10, ch2 - 8);
+
+    // Top-face catch light
+    const tg = ctx.createLinearGradient(cx2, cy2, cx2, cy2 + 8);
+    tg.addColorStop(0, 'rgba(255,255,255,0.38)');
+    tg.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = tg;
+    ctx.fillRect(cx2 + 5, cy2, cw2 - 10, 8);
+
+    // Bottom shadow
+    const bg = ctx.createLinearGradient(cx2, cy2 + ch2 - 6, cx2, cy2 + ch2);
+    bg.addColorStop(0, 'rgba(0,0,0,0)');
+    bg.addColorStop(1, 'rgba(0,0,0,0.28)');
+    ctx.fillStyle = bg;
+    ctx.fillRect(cx2 + 5, cy2 + ch2 - 6, cw2 - 10, 6);
+
+    // Left bevel highlight
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.fillRect(cx2, cy2, 5, ch2);
+    // Right bevel shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(cx2 + cw2 - 5, cy2, 5, ch2);
+
+    // Engraved detail lines (carved stonework)
+    ctx.strokeStyle = 'rgba(0,0,0,0.20)';
+    ctx.lineWidth   = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(cx2 + 7, cy2 + 7);
+    ctx.lineTo(cx2 + cw2 - 7, cy2 + 7);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+    ctx.beginPath();
+    ctx.moveTo(cx2 + 7, cy2 + 8.5);
+    ctx.lineTo(cx2 + cw2 - 7, cy2 + 8.5);
+    ctx.stroke();
+
+    // Gap-facing decorations ────────────────────────────────────────────────
+    const gapY = isTop ? cy2 + ch2 : cy2;  // edge that faces the opening
+    const dir  = isTop ? 1 : -1;            // +1 downward, -1 upward
+
+    // Moss fringe along gap edge
+    ctx.fillStyle = MOSS;
+    for (let mx = cx2 + 5; mx < cx2 + cw2 - 5; mx += 12) {
+      ctx.beginPath();
+      ctx.ellipse(mx + 3, gapY, 5, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Tiny grass tufts growing from gap edge
+    ctx.strokeStyle = GRASS;
+    ctx.lineWidth   = 1.5;
+    ctx.lineCap     = 'round';
+    for (let gx = cx2 + 8; gx < cx2 + cw2 - 6; gx += 9) {
+      const h = 5 + (Math.sin(gx * 0.73) > 0.2 ? 3 : 0);
+      ctx.beginPath(); ctx.moveTo(gx,     gapY); ctx.lineTo(gx - 2, gapY + dir * h);       ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(gx + 3, gapY); ctx.lineTo(gx + 5, gapY + dir * (h - 2)); ctx.stroke();
+    }
+
+    // Hanging vines with leaves
+    ctx.lineWidth = 1.5;
+    for (let vx = cx2 + 12; vx < cx2 + cw2 - 10; vx += 20) {
+      const vLen = 14 + (Math.sin(vx * 1.1) > 0 ? 9 : 4);
+      ctx.strokeStyle = VINE_STR;
+      ctx.lineCap     = 'round';
+      ctx.beginPath();
+      ctx.moveTo(vx, gapY);
+      ctx.bezierCurveTo(
+        vx - 4, gapY + dir * vLen * 0.38,
+        vx + 4, gapY + dir * vLen * 0.65,
+        vx,     gapY + dir * vLen,
+      );
+      ctx.stroke();
+      // Leaf at vine tip
+      ctx.fillStyle = LEAF_STR;
+      ctx.beginPath();
+      ctx.ellipse(vx - 4, gapY + dir * (vLen - 4), 5, 3, dir * -0.55, 0, Math.PI * 2);
+      ctx.fill();
+    }
   };
 
-  // Top pipe
+  // ── Top pillar ─────────────────────────────────────────────────────────────
   const topBody = Math.max(0, topHeight - capH);
-  drawSection(x, 0, PIPE_WIDTH, topBody);
-  drawCap(capX, topHeight - capH, capW, capH);
+  drawShaft(x, 0, PIPE_WIDTH, topBody);
+  drawCap(capX, topHeight - capH, capW, capH, true);
 
-  // Bottom pipe
+  // ── Bottom pillar ──────────────────────────────────────────────────────────
   const botY = topHeight + PIPE_GAP;
   const botH = Math.max(0, floor - botY);
-  drawSection(x, botY + capH, PIPE_WIDTH, botH - capH);
-  drawCap(capX, botY, capW, capH);
+  drawCap(capX, botY, capW, capH, false);
+  drawShaft(x, botY + capH, PIPE_WIDTH, botH - capH);
 }
 
 // ─── Ground (theme-aware) ─────────────────────────────────────────────────────
