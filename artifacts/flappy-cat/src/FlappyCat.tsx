@@ -281,13 +281,7 @@ export default function FlappyCat() {
   const pipeTimerRef = useRef(0);
   const catImageRef = useRef<HTMLImageElement | null>(null);
   const processedImageRef = useRef<HTMLCanvasElement | null>(null);
-  // Split-sprite canvases (set once on image load)
-  const wingCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const bodyCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const wingPivotRef = useRef({ x: 0.5, y: 0.5 }); // normalised pivot in [0,1] space
   const imageLoadedRef = useRef(false);
-  const wingPhaseRef = useRef(0);  // continuous phase for idle hover animation (radians)
-  const flapPhaseRef = useRef(1);  // 0→1 per tap; drives the one-flap-per-tap animation
 
   const initClouds = (w: number) => {
     cloudsRef.current = Array.from({ length: 5 }, (_, i) => ({
@@ -318,7 +312,6 @@ export default function FlappyCat() {
     }
     if (stateRef.current === 'playing') {
       catVRef.current = FLAP_VELOCITY;
-      flapPhaseRef.current = 0; // kick off one wing-flap cycle on every tap
     }
     if (stateRef.current === 'dead') {
       resetGame();
@@ -392,107 +385,7 @@ export default function FlappyCat() {
       }
 
       pCtx.putImageData(id, 0, 0);
-      processedImageRef.current = proc; // kept as fallback
-
-      // ── Split into wing layer + body layer (connected-component) ──
-      //
-      // Pure position/brightness heuristics fail when the eye mask sits in
-      // the same column band as the wings.  Instead we use a BFS seeded from
-      // the unambiguous bright-white feather pixels and expand only into
-      // adjacent non-orange pixels.  The mask is enclosed by orange face fur,
-      // so the BFS can never reach it from the wing seeds.
-      //
-      // "Orange" guard: red is dominant and saturation is high.
-      const isOrangePx = (ri: number, gi: number, bi: number) =>
-        ri > 160 && ri > gi * 1.25 && ri > bi * 1.5;
-
-      // Step A — seed: bright, desaturated pixels are definitely feathers.
-      const nPx = iW * iH;
-      const wingMask = new Uint8Array(nPx); // 0=undecided/body, 1=wing
-      const bfsQueue = new Int32Array(nPx);
-      let bfsHead = 0, bfsTail = 0;
-
-      for (let i = 0; i < nPx; i++) {
-        const pi = i * 4;
-        if (px[pi + 3] < 10) continue;
-        const r = px[pi], g = px[pi + 1], b = px[pi + 2];
-        const br = (r + g + b) / 3;
-        const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-        const sat = mx === 0 ? 0 : (mx - mn) / mx;
-        if (br > 185 && sat < 0.25) {          // white feather seed
-          wingMask[i] = 1;
-          bfsQueue[bfsTail++] = i;
-        }
-      }
-
-      // Step B — BFS: grow into adjacent non-transparent, non-orange pixels.
-      // This captures the black wing-base outline that rings the feathers
-      // without ever crossing the orange fur that surrounds the eye mask.
-      while (bfsHead < bfsTail) {
-        const i = bfsQueue[bfsHead++];
-        const iy = Math.floor(i / iW), ix = i - iy * iW;
-        for (let dy = -1; dy <= 1; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            if (!dx && !dy) continue;
-            const nx = ix + dx, ny = iy + dy;
-            if (nx < 0 || nx >= iW || ny < 0 || ny >= iH) continue;
-            const ni = ny * iW + nx;
-            if (wingMask[ni]) continue;                  // already visited
-            const npi = ni * 4;
-            if (px[npi + 3] < 10) continue;             // transparent
-            const r = px[npi], g = px[npi + 1], b = px[npi + 2];
-            if (isOrangePx(r, g, b)) continue;          // body — hard stop
-            wingMask[ni] = 1;
-            bfsQueue[bfsTail++] = ni;
-          }
-        }
-      }
-
-      // Step C — build wing/body canvases and track wing x-span for pivot.
-      const wCvs = document.createElement('canvas');
-      wCvs.width = iW; wCvs.height = iH;
-      const wCtx2 = wCvs.getContext('2d')!;
-      const wId = wCtx2.createImageData(iW, iH);
-      const wd = wId.data;
-
-      const bCvs = document.createElement('canvas');
-      bCvs.width = iW; bCvs.height = iH;
-      const bCtx2 = bCvs.getContext('2d')!;
-      const bId = bCtx2.createImageData(iW, iH);
-      const bd = bId.data;
-
-      let wingMinX = Infinity, wingMaxX = 0;
-      for (let i = 0; i < nPx; i++) {
-        const pi = i * 4;
-        if (px[pi + 3] < 10) continue;
-        const r = px[pi], g = px[pi + 1], b = px[pi + 2], a = px[pi + 3];
-        if (wingMask[i]) {
-          wd[pi] = r; wd[pi+1] = g; wd[pi+2] = b; wd[pi+3] = a;
-          const ix = i - Math.floor(i / iW) * iW;
-          if (ix < wingMinX) wingMinX = ix;
-          if (ix > wingMaxX) wingMaxX = ix;
-        } else {
-          bd[pi] = r; bd[pi+1] = g; bd[pi+2] = b; bd[pi+3] = a;
-        }
-      }
-
-      // Step D — pivot = centroid of the rightmost 12 % of wing x-span
-      // (the attachment strip where wings meet the cat's back).
-      const pivThresh = wingMinX + 0.88 * (wingMaxX - wingMinX);
-      let pivXs = 0, pivYs = 0, pivN = 0;
-      for (let i = 0; i < nPx; i++) {
-        if (!wingMask[i]) continue;
-        const iy = Math.floor(i / iW), ix = i - iy * iW;
-        if (ix >= pivThresh) { pivXs += ix; pivYs += iy; pivN++; }
-      }
-      wingPivotRef.current = pivN > 0
-        ? { x: pivXs / pivN / iW, y: pivYs / pivN / iH }
-        : { x: 0.40, y: 0.50 };
-
-      wCtx2.putImageData(wId, 0, 0);
-      bCtx2.putImageData(bId, 0, 0);
-      wingCanvasRef.current = wCvs;
-      bodyCanvasRef.current = bCvs;
+      processedImageRef.current = proc;
       imageLoadedRef.current = true;
     };
     catImageRef.current = img;
@@ -568,15 +461,6 @@ export default function FlappyCat() {
         }
       });
 
-      // ── Wing animation phase ──────────────────────────────────────
-      // idle  : gentle continuous hover via wingPhaseRef (1.2 Hz)
-      // playing: flapPhaseRef advances 0→1 over ~0.35 s per tap
-      if (stateRef.current === 'idle') {
-        wingPhaseRef.current += 1.2 * Math.PI * 2 * dt;
-      }
-      if (stateRef.current === 'playing') {
-        flapPhaseRef.current = Math.min(1, flapPhaseRef.current + dt / 0.35);
-      }
 
       // ── Physics ───────────────────────────────────────────────────
       if (stateRef.current === 'playing') {
@@ -663,46 +547,8 @@ export default function FlappyCat() {
         ? 0.44
         : Math.max(-0.28, Math.min(0.44, catVRef.current / 600));
 
-      // ── Wing angle ────────────────────────────────────────────────
-      // idle   : gentle continuous hover (wingPhaseRef, slow sine)
-      // playing: one arc per tap (flapPhaseRef 0→1, sin gives 0→max→0)
-      // dead   : wings at rest (angle 0)
-      let wingAngle = 0;
-      if (stateRef.current === 'idle') {
-        wingAngle = -Math.sin(wingPhaseRef.current) * 0.28;
-      } else if (stateRef.current === 'playing') {
-        // sin(phase×π) gives a smooth single-stroke arc per tap
-        wingAngle = -Math.sin(flapPhaseRef.current * Math.PI) * 0.52;
-      }
-
-      if (imageLoadedRef.current && wingCanvasRef.current && bodyCanvasRef.current) {
-        const S = SPRITE_SIZE;
-        const { x: pivNx, y: pivNy } = wingPivotRef.current;
-        // Pivot in display coords (sprite centred at 0,0)
-        const pivDx = (pivNx - 0.5) * S;
-        const pivDy = (pivNy - 0.5) * S;
-
-        ctx.save();
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.translate(CAT_X, catYRef.current);
-        ctx.rotate(angle); // overall body tilt (velocity-based)
-
-        // Draw wings BEHIND the body; rotate only the wing canvas around its
-        // attachment point so the rest of the sprite stays completely still.
-        ctx.save();
-        ctx.translate(pivDx, pivDy);     // move origin to attachment point
-        ctx.rotate(wingAngle);            // flap the wings around that point
-        // Draw the full-size wing canvas offset so its pivot pixel sits at origin
-        ctx.drawImage(wingCanvasRef.current, -S / 2 - pivDx, -S / 2 - pivDy, S, S);
-        ctx.restore();
-
-        // Draw the body on top — no extra transform, perfectly stable
-        ctx.drawImage(bodyCanvasRef.current, -S / 2, -S / 2, S, S);
-
-        ctx.restore();
-      } else if (imageLoadedRef.current && processedImageRef.current) {
-        // Fallback: full sprite without per-wing animation
+      // ── Cat sprite — static, velocity-tilt only ───────────────────
+      if (imageLoadedRef.current && processedImageRef.current) {
         ctx.save();
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
