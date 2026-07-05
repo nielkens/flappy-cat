@@ -34,7 +34,7 @@ _Describe the high-level user-facing capabilities of this app once they exist._
 
 ## User preferences
 
-_Populate as you build — explicit user instructions worth remembering across sessions._
+- **Flappy Cat — DO NOT modify** the cat sprite rendering, physics (gravity/flap velocity/terminal velocity/ceiling clamp/first-tap 0.82× damping), collision box (`CAT_RADIUS`), rotation, or wing animation (rectangle-crop approach, flap phase, idle sine) unless explicitly asked.
 
 ## Gotchas
 

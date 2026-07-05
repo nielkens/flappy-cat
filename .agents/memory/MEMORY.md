@@ -1,0 +1,1 @@
+- [Flappy Cat frozen systems](flappy-cat-frozen-systems.md) — cat sprite/physics/collision/rotation/wing animation are finalized; do not touch without explicit user request.
