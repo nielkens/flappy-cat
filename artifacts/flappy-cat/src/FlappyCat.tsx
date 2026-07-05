@@ -1,3 +1,4 @@
+import { supabase } from "./lib/supabase";
 import { useEffect, useRef, useCallback } from 'react';
 
 // ─── Game constants ───────────────────────────────────────────────────────────
